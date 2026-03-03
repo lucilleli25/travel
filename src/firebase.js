@@ -1,16 +1,16 @@
 import { initializeApp } from 'firebase/app';
 import { getFirestore } from 'firebase/firestore';
+import { getAuth } from 'firebase/auth';
 
-// Paste your Firebase config here from the Firebase Console:
-// Project Settings -> General -> Your Apps -> Web App (Config)
 const firebaseConfig = {
-    apiKey: "YOUR_API_KEY",
-    authDomain: "YOUR_AUTH_DOMAIN",
-    projectId: "YOUR_PROJECT_ID",
-    storageBucket: "YOUR_STORAGE_BUCKET",
-    messagingSenderId: "YOUR_MESSAGING_SENDER_ID",
-    appId: "YOUR_APP_ID"
+    apiKey: "[GCP_API_KEY]",
+    authDomain: "project-1-8275.firebaseapp.com",
+    projectId: "project-1-8275",
+    storageBucket: "project-1-8275.firebasestorage.app",
+    messagingSenderId: "58836585182",
+    appId: "1:58836585182:web:5a1994332adc7d5e38504f"
 };
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app);
+export const auth = getAuth(app);

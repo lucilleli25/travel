@@ -27,13 +27,11 @@
 
     <!-- Tab Content -->
     <main class="tab-content">
-      <Transition name="fade" mode="out-in">
-        <HomeView v-if="activeTab === 'home'" key="home" @change-tab="activeTab = $event" />
-        <ItineraryView v-else-if="activeTab === 'itinerary'" key="itinerary" />
-        <SplitView v-else-if="activeTab === 'split'" key="split" />
-        <BudgetView v-else-if="activeTab === 'budget'" key="budget" />
-        <HotelView v-else-if="activeTab === 'hotel'" key="hotel" @change-tab="activeTab = $event" />
-      </Transition>
+      <router-view v-slot="{ Component }">
+        <Transition name="fade" mode="out-in">
+          <component :is="Component" />
+        </Transition>
+      </router-view>
     </main>
 
     <!-- Bottom Tab Bar -->
@@ -41,8 +39,8 @@
       <button
         v-for="tab in tabs"
         :key="tab.id"
-        :class="['nav-btn', { active: activeTab === tab.id }]"
-        @click="activeTab = tab.id"
+        :class="['nav-btn', { active: currentTab === tab.id }]"
+        @click="goToTab(tab.id)"
       >
         <span class="nav-icon">{{ tab.icon }}</span>
         <span class="nav-label">{{ tab.label }}</span>
@@ -52,14 +50,16 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
-import HomeView from './views/HomeView.vue'
-import ItineraryView from './views/ItineraryView.vue'
-import SplitView from './views/SplitView.vue'
-import BudgetView from './views/BudgetView.vue'
-import HotelView from './views/HotelView.vue'
+import { computed } from 'vue'
+import { useRouter, useRoute } from 'vue-router'
 
-const activeTab = ref('home')
+const router = useRouter()
+const route = useRoute()
+
+const currentTab = computed(() => {
+  if (route.name === 'home' || route.name === 'list') return 'home'
+  return route.name
+})
 
 const tabs = [
   { id: 'home', icon: '🏠', label: 'Home' },
@@ -67,6 +67,14 @@ const tabs = [
   { id: 'split', icon: '💸', label: 'Split $$' },
   { id: 'budget', icon: '💰', label: 'Budget' },
 ]
+
+const goToTab = (tabId) => {
+  if (tabId === 'home') {
+    router.push('/')
+  } else {
+    router.push(`/${tabId}`)
+  }
+}
 </script>
 
 <style scoped>

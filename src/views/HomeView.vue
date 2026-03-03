@@ -10,7 +10,7 @@
 
     <!-- About Hotel Link -->
     <div class="section slide-up" style="animation-delay: 0.05s">
-      <div class="hotel-link-card glass-card" @click="$emit('change-tab', 'hotel')">
+      <div class="hotel-link-card glass-card" @click="router.push('/hotel')">
         <div class="hotel-info">
           <span class="hotel-emoji">🏨</span>
           <div>
@@ -42,18 +42,37 @@
               <a href="https://a.feizhu.com/0tW5cp" target="_blank" class="f-link">Departure Link</a>
               <a href="https://a.feizhu.com/0HcsoM" target="_blank" class="f-link">Return Link</a>
             </div>
+            <div class="person-checkboxes">
+              <button
+                v-for="person in people"
+                :key="person.id"
+                :class="['person-btn', { active: flightBooking.completedBy?.includes(person.id) }]"
+                @click="toggleFlightPerson(person.id)"
+              >
+                {{ person.label }}
+              </button>
+            </div>
           </div>
         </div>
 
         <div
           v-for="(todo) in todos"
           :key="todo.id"
-          :class="['todo-item glass-card', { done: todo.done }]"
+          class="todo-item glass-card"
         >
-          <input type="checkbox" :checked="todo.done" @change="toggleTodo(todo)" class="todo-check" />
-          <div class="todo-content" @click="toggleTodo(todo)">
+          <div class="todo-content">
             <span class="todo-text">{{ todo.text }}</span>
             <span v-if="todo.deadline" class="todo-deadline">{{ todo.deadline }}</span>
+            <div class="person-checkboxes">
+              <button
+                v-for="person in people"
+                :key="person.id"
+                :class="['person-btn', { active: todo.completedBy?.includes(person.id) }]"
+                @click="togglePerson(todo, person.id, 'todos')"
+              >
+                {{ person.label }}
+              </button>
+            </div>
           </div>
           <button class="delete-btn-mini" @click.stop="removeTodo(todo.id)">✕</button>
         </div>
@@ -76,11 +95,20 @@
         <div
           v-for="(item) in packingList"
           :key="item.id"
-          :class="['todo-item glass-card', { done: item.done }]"
+          class="todo-item glass-card"
         >
-          <input type="checkbox" :checked="item.done" @change="togglePacking(item)" class="todo-check" />
-          <div class="todo-content" @click="togglePacking(item)">
+          <div class="todo-content">
             <span class="todo-text">{{ item.text }}</span>
+            <div class="person-checkboxes">
+              <button
+                v-for="person in people"
+                :key="person.id"
+                :class="['person-btn', { active: item.completedBy?.includes(person.id) }]"
+                @click="togglePerson(item, person.id, 'packing')"
+              >
+                {{ person.label }}
+              </button>
+            </div>
           </div>
           <button class="delete-btn-mini" @click.stop="removePacking(item.id)">✕</button>
         </div>
@@ -149,11 +177,11 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
-import { db } from '../firebase'
-import { collection, onSnapshot, addDoc, deleteDoc, doc, updateDoc, query, orderBy, serverTimestamp } from 'firebase/firestore'
-
-defineEmits(['change-tab'])
+import { ref, computed, onMounted, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { db, auth } from '../firebase'
+import { collection, onSnapshot, addDoc, deleteDoc, doc, updateDoc, query, orderBy, serverTimestamp, setDoc, getDoc } from 'firebase/firestore'
+import { signInAnonymously, onAuthStateChanged } from 'firebase/auth'
 
 const DEPARTURE = new Date('2026-03-14T07:00:00+08:00')
 
@@ -163,20 +191,95 @@ const daysLeft = computed(() => {
   return Math.ceil(diff / (1000 * 60 * 60 * 24))
 })
 
+const route = useRoute()
+const router = useRouter()
 const todos = ref([])
 const packingList = ref([])
+const flightBooking = ref({ completedBy: [] })
 
-onMounted(() => {
-  const qTodos = query(collection(db, 'todos'), orderBy('createdAt', 'desc'))
-  onSnapshot(qTodos, (snapshot) => {
-    todos.value = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
-  })
+const currentListId = computed(() => route.params.listId || 'jilin-trip-2026')
+const userId = ref(null)
 
-  const qPacking = query(collection(db, 'packing'), orderBy('createdAt', 'desc'))
-  onSnapshot(qPacking, (snapshot) => {
+let unsubPacking = null
+let unsubTodos = null
+
+const setupRealtimeSync = (listId) => {
+  if (unsubPacking) unsubPacking()
+  if (unsubTodos) unsubTodos()
+
+  // 1. Packing List Sync
+  const qPacking = query(collection(db, 'lists', listId, 'items'), orderBy('createdAt', 'desc'))
+  unsubPacking = onSnapshot(qPacking, (snapshot) => {
     packingList.value = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
   })
+
+  // 2. Todos Sync (Use the same list structure for todos if they belong to this trip)
+  // For now, let's assume todos also fall under the same listId or a fixed one.
+  // The user only specified lists/{listId}/items logic for packing list, 
+  // but to keep it shareable, let's use the listId for todos as well.
+  const todoListId = listId === 'jilin-trip-2026' ? 'jilin-todos' : `${listId}-todos`
+  const qTodos = query(collection(db, 'lists', todoListId, 'items'), orderBy('createdAt', 'desc'))
+  unsubTodos = onSnapshot(qTodos, (snapshot) => {
+    todos.value = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
+  })
+}
+
+const initializeList = async (listId, uid) => {
+  const listRef = doc(db, 'lists', listId)
+  const listSnap = await getDoc(listRef)
+  
+  if (!listSnap.exists()) {
+    await setDoc(listRef, {
+      name: `Trip: ${listId}`,
+      createdAt: serverTimestamp(),
+      createdBy: uid
+    })
+  }
+
+  // Add current user as member
+  await setDoc(doc(db, 'lists', listId, 'members', uid), {
+    joinedAt: serverTimestamp(),
+    role: 'member'
+  }, { merge: true })
+}
+
+onMounted(() => {
+  onAuthStateChanged(auth, async (user) => {
+    if (user) {
+      userId.value = user.uid
+      await initializeList(currentListId.value, user.uid)
+      setupRealtimeSync(currentListId.value)
+    } else {
+      try {
+        await signInAnonymously(auth)
+      } catch (err) {
+        console.error('Auth error:', err)
+      }
+    }
+  })
+
+  onSnapshot(doc(db, 'special', 'flight_booking'), (snapshot) => {
+    if (snapshot.exists()) {
+      flightBooking.value = snapshot.data()
+    } else {
+      setDoc(doc(db, 'special', 'flight_booking'), { completedBy: [] })
+    }
+  })
 })
+
+watch(currentListId, (newListId) => {
+  if (userId.value) {
+    initializeList(newListId, userId.value)
+    setupRealtimeSync(newListId)
+  }
+})
+
+const people = [
+  { id: 'L', label: 'L🥰' },
+  { id: 'Y', label: 'Y🐣' },
+  { id: 'J', label: 'J💃🏻' },
+  { id: 'K', label: 'K🤓' }
+]
 
 const showAddTodo = ref(false)
 const newTodoText = ref('')
@@ -185,8 +288,11 @@ const newPackingText = ref('')
 
 async function addTodo() {
   if (!newTodoText.value.trim()) return
-  await addDoc(collection(db, 'todos'), {
+  const todoListId = currentListId.value === 'jilin-trip-2026' ? 'jilin-todos' : `${currentListId.value}-todos`
+  const itemsRef = collection(db, 'lists', todoListId, 'items')
+  await addDoc(itemsRef, {
     text: newTodoText.value,
+    completedBy: [],
     done: false,
     createdAt: serverTimestamp()
   })
@@ -196,20 +302,17 @@ async function addTodo() {
 
 async function removeTodo(id) {
   if (confirm('Remove this to-do task?')) {
-    await deleteDoc(doc(db, 'todos', id))
+    const todoListId = currentListId.value === 'jilin-trip-2026' ? 'jilin-todos' : `${currentListId.value}-todos`
+    await deleteDoc(doc(db, 'lists', todoListId, 'items', id))
   }
-}
-
-async function toggleTodo(todo) {
-  await updateDoc(doc(db, 'todos', todo.id), {
-    done: !todo.done
-  })
 }
 
 async function addPacking() {
   if (!newPackingText.value.trim()) return
-  await addDoc(collection(db, 'packing'), {
+  const itemsRef = collection(db, 'lists', currentListId.value, 'items')
+  await addDoc(itemsRef, {
     text: newPackingText.value,
+    completedBy: [],
     done: false,
     createdAt: serverTimestamp()
   })
@@ -219,13 +322,38 @@ async function addPacking() {
 
 async function removePacking(id) {
   if (confirm('Remove this item?')) {
-    await deleteDoc(doc(db, 'packing', id))
+    await deleteDoc(doc(db, 'lists', currentListId.value, 'items', id))
   }
 }
 
-async function togglePacking(item) {
-  await updateDoc(doc(db, 'packing', item.id), {
-    done: !item.done
+async function togglePerson(item, personId, type) {
+  if (!confirm('Are you sure?')) return
+
+  const completedBy = item.completedBy || []
+  const newList = completedBy.includes(personId)
+    ? completedBy.filter(id => id !== personId)
+    : [...completedBy, personId]
+  
+  const listId = type === 'packing' 
+    ? currentListId.value 
+    : (currentListId.value === 'jilin-trip-2026' ? 'jilin-todos' : `${currentListId.value}-todos`)
+    
+  await updateDoc(doc(db, 'lists', listId, 'items', item.id), {
+    completedBy: newList,
+    done: newList.length > 0
+  })
+}
+
+async function toggleFlightPerson(personId) {
+  if (!confirm('Are you sure?')) return
+
+  const completedBy = flightBooking.value.completedBy || []
+  const newList = completedBy.includes(personId)
+    ? completedBy.filter(id => id !== personId)
+    : [...completedBy, personId]
+  
+  await updateDoc(doc(db, 'special', 'flight_booking'), {
+    completedBy: newList
   })
 }
 </script>
@@ -246,11 +374,10 @@ async function togglePacking(item) {
 .mini-submit { background: var(--accent-primary); border: none; color: #fff; padding: 0 12px; border-radius: 8px; font-weight: 700; }
 .todo-list { display: flex; flex-direction: column; gap: 8px; }
 .todo-item { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px; position: relative; }
-.todo-item.done { opacity: 0.45; }
-.todo-check { width: 20px; height: 20px; border-radius: 6px; border: 2px solid rgba(255, 255, 255, 0.15); appearance: none; cursor: pointer; position: relative; }
-.todo-check:checked { background: linear-gradient(135deg, var(--accent-primary), var(--accent-secondary)); border-color: transparent; }
-.todo-check:checked::after { content: '✓'; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 12px; color: #fff; }
-.todo-content { flex: 1; cursor: pointer; }
+.person-checkboxes { display: flex; gap: 6px; margin-top: 10px; }
+.person-btn { background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 8px; padding: 4px 8px; font-size: 11px; font-weight: 700; color: rgba(255, 255, 255, 0.4); cursor: pointer; transition: all 0.2s; }
+.person-btn.active { background: rgba(129, 140, 248, 0.2); border-color: rgba(129, 140, 248, 0.4); color: #818cf8; transform: scale(1.05); }
+.todo-content { flex: 1; }
 .todo-text { font-size: 13px; font-weight: 600; color: #e2e8f0; line-height: 1.5; }
 .link-item { border-left: 3px solid #818cf8; }
 .flight-links { display: flex; gap: 12px; margin-top: 6px; }

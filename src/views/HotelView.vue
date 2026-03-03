@@ -78,12 +78,13 @@
       </div>
     </div>
 
-    <button class="back-link" @click="$emit('change-tab', 'home')">← Back to Home</button>
+    <button class="back-link" @click="router.push('/')">← Back to Home</button>
   </div>
 </template>
 
 <script setup>
-defineEmits(['change-tab'])
+import { useRouter } from 'vue-router'
+const router = useRouter()
 </script>
 
 <style scoped>
